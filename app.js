@@ -98,37 +98,41 @@ function dateLabel(value) {
 function byLevel(level, list = scores) { return list.filter((score) => score.level === level); }
 function componentCounts(level, list = scores) { return Object.fromEntries(COMPONENTS.map((component) => [component, list.filter((score) => score.level === level && score.component === component).length])); }
 function gamePassCounts(){return Object.fromEntries(GAME_NAMES.map(g=>[g,Math.max(games.filter(r=>r.game===g&&r.pass!==false).length,gamesTitleRecorded(g)?3:0)]));}
-const GAME_CHAMPIONSHIP_RULES=[{key:"gch",name:"SD-GCH",type:"base",target:0,text:"3 passes in each of any 3 Games"},{key:"gch2",name:"SD-GCH2",type:"three",target:4,text:"4 additional passes across any 3 Games (13 cumulative)"},{key:"gch3",name:"SD-GCH3",type:"three",target:9,text:"5 additional passes after GCH2 (18 cumulative)"},{key:"gch4",name:"SD-GCH4",type:"three",target:16,text:"7 additional passes after GCH3 (25 cumulative)"},{key:"gch5",name:"SD-GCH5",type:"four",target:26,text:"10 additional passes after GCH4 across all 4 Games (35 cumulative)"}];
+const GAME_CHAMPIONSHIP_RULES = [
+  { key: "gch", name: "SD-GCH", passesPerGame: 3, gamesRequired: 3, text: "3 passes in each of any 3 Games (9 passes)" },
+  { key: "gch2", name: "SD-GCH2", passesPerGame: 4, gamesRequired: 3, text: "4 additional passes in each of any 3 Games (12 passes)" },
+  { key: "gch3", name: "SD-GCH3", passesPerGame: 5, gamesRequired: 3, text: "5 additional passes in each of any 3 Games (15 passes)" },
+  { key: "gch4", name: "SD-GCH4", passesPerGame: 7, gamesRequired: 3, text: "7 additional passes in each of any 3 Games (21 passes)" },
+  { key: "gch5", name: "SD-GCH5", passesPerGame: 10, gamesRequired: 4, text: "10 additional passes in each of all 4 Games (40 passes)" }
+];
+const GAME_TRIOS = GAME_NAMES.flatMap((first, a) => GAME_NAMES.flatMap((second, b) => GAME_NAMES.flatMap((third, c) => a < b && b < c ? [[first, second, third]] : [])));
 function gameChampionshipProgress(counts, rule) {
+  const targetIndex = GAME_CHAMPIONSHIP_RULES.findIndex((entry) => entry.key === rule.key);
   let best = null;
-  for (let a = 0; a < 4; a++) for (let b = a + 1; b < 4; b++) for (let c = b + 1; c < 4; c++) {
-    const trio = [GAME_NAMES[a], GAME_NAMES[b], GAME_NAMES[c]];
-    const fourth = GAME_NAMES.find((game) => !trio.includes(game));
-    const qualifiedGames = trio.filter((game) => counts[game] >= 3).length;
-    const baseMissing = trio.reduce((sum, game) => sum + Math.max(0, 3 - counts[game]), 0);
-    const extras3 = trio.reduce((sum, game) => sum + Math.max(0, counts[game] - 3), 0);
-    const extras = rule.type === "four" ? extras3 + counts[fourth] : extras3;
-    const missingAdditionalGames = rule.type === "four" ? GAME_NAMES.filter((game) => counts[game] <= 0).length : 0;
-    const topThreeTotal = trio.reduce((sum, game) => sum + counts[game], 0);
-    const allFourTotal = GAME_NAMES.reduce((sum, game) => sum + counts[game], 0);
-    const baseMet = qualifiedGames === 3;
-    const remaining = rule.type === "base"
-      ? baseMissing
-      : baseMissing + Math.max(Math.max(0, rule.target - extras), missingAdditionalGames);
-    const met = rule.type === "base"
-      ? baseMet
-      : baseMet && extras >= rule.target && missingAdditionalGames === 0;
-    const candidate = { met, remaining, extras, baseMissing, baseMet, qualifiedGames, trio, fourth, topThreeTotal, allFourTotal };
-    if (!best || candidate.remaining < best.remaining ||
-      (candidate.remaining === best.remaining && candidate.qualifiedGames > best.qualifiedGames) ||
-      (candidate.remaining === best.remaining && candidate.qualifiedGames === best.qualifiedGames && candidate.extras > best.extras)) {
-      best = candidate;
+  const visit = (stageIndex, required, choices) => {
+    if (stageIndex > targetIndex) {
+      const remaining = GAME_NAMES.reduce((sum, game) => sum + Math.max(0, required[game] - (counts[game] || 0)), 0);
+      const current = GAME_CHAMPIONSHIP_RULES[targetIndex];
+      const before = Object.fromEntries(GAME_NAMES.map((game) => [game, required[game] - (choices[targetIndex].includes(game) ? current.passesPerGame : 0)]));
+      const stageProgress = choices[targetIndex].reduce((sum, game) => sum + Math.min(current.passesPerGame, Math.max(0, (counts[game] || 0) - before[game])), 0);
+      const candidate = { remaining, required: { ...required }, choices: choices.map((choice) => [...choice]), stageProgress, stageTotal: current.passesPerGame * current.gamesRequired };
+      const candidateBalance = Math.max(...GAME_NAMES.map((game) => candidate.required[game] - (counts[game] || 0)));
+      const bestBalance = best ? Math.max(...GAME_NAMES.map((game) => best.required[game] - (counts[game] || 0))) : Infinity;
+      if (!best || remaining < best.remaining || (remaining === best.remaining && candidateBalance < bestBalance)) best = candidate;
+      return;
     }
-  }
-  const progressText = rule.type === "base"
-    ? `${best.qualifiedGames}/3 Games have at least 3 passes (${best.trio.join(", ")}) · ${best.topThreeTotal} total passes across those Games`
-    : `${best.qualifiedGames}/3 Games meet the initial 3-pass minimum · ${best.extras}/${rule.target} additional passes in ${best.trio.join(", ")}${rule.type === "four" ? " + " + best.fourth : ""}`;
-  return { ...best, progressText };
+    const stage = GAME_CHAMPIONSHIP_RULES[stageIndex];
+    for (const selected of stage.gamesRequired === 4 ? [GAME_NAMES] : GAME_TRIOS) {
+      const next = { ...required };
+      selected.forEach((game) => { next[game] += stage.passesPerGame; });
+      visit(stageIndex + 1, next, [...choices, selected]);
+    }
+  };
+  visit(0, Object.fromEntries(GAME_NAMES.map((game) => [game, 0])), []);
+  const selected = best.choices[targetIndex], met = best.remaining === 0;
+  const qualifiedGames = GAME_NAMES.filter((game) => (counts[game] || 0) >= 3).length;
+  const progressText = targetIndex === 0 ? `${best.stageProgress}/${best.stageTotal} title passes allocated in ${selected.join(", ")}` : `${best.stageProgress}/${best.stageTotal} additional passes allocated in ${selected.join(", ")}`;
+  return { ...best, met, qualifiedGames, trio: selected, progressText };
 }
 
 
@@ -491,11 +495,7 @@ function reportAchievedTitles() {
   }
   const gameStages = GAME_CHAMPIONSHIP_RULES.map((rule) => {
     const progress = gameChampionshipProgress(counts, rule);
-    const start = ({ gch2: 0, gch3: 4, gch4: 9, gch5: 16 })[rule.key] ?? 0;
-    const size = ({ gch2: 4, gch3: 5, gch4: 7, gch5: 10 })[rule.key] ?? 0;
-    const stageProgress = Math.min(size, Math.max(0, progress.extras - start));
-    const met = rule.type === "base" ? progress.met : stageProgress >= size && progress.baseMet && (rule.type !== "four" || GAME_NAMES.every((game) => counts[game] > 0));
-    return { rule, progress, met };
+    return { rule, progress, met: progress.met };
   });
   for (const { rule, progress, met } of gameStages) {
     if (met && !championshipTitle(rule.key)) add(rule.name, "", progress.progressText);
@@ -2018,14 +2018,10 @@ function renderMobileDashboard() {
   const gameChampionships = GAME_CHAMPIONSHIP_RULES.map((rule) => {
     const found = championshipTitle(rule.key);
     const progress = gameChampionshipProgress(gameCounts, rule);
-    const stageStart = ({ gch2: 0, gch3: 4, gch4: 9, gch5: 16 })[rule.key] ?? 0;
-    const stageSize = ({ gch2: 4, gch3: 5, gch4: 7, gch5: 10 })[rule.key] ?? 0;
-    const stageProgress = Math.min(stageSize, Math.max(0, progress.extras - stageStart));
-    const stageMet = rule.type === "base" ? progress.met : stageProgress >= stageSize && progress.baseMet && (rule.type !== "four" || GAME_NAMES.every((game) => gameCounts[game] > 0));
-    return { rule, found, progress, stageProgress, stageSize, stageMet };
+    return { rule, found, progress, stageProgress: progress.stageProgress, stageSize: progress.stageTotal, stageMet: progress.met };
   });
     $("mobile-game-titles").innerHTML += gameChampionships.map(({ rule, found, progress, stageProgress, stageSize, stageMet }) => {
-    const base = rule.type === "base";
+    const base = rule.key === "gch";
     const statusText = found
       ? `Recorded ${dateLabel(found.date)}`
       : base
@@ -2058,16 +2054,17 @@ async function loadTitles(file) {
 }
 async function readDogScores(file) {
   const parsed = await parseAccountFile(file, (headers) => headers.some((header) => /^description$/i.test(header)) && headers.some((header) => /maximum score/i.test(header)) && headers.some((header) => /^score$/i.test(header)), "Dog Scores");
-  const numbers = new Set(parsed.data.map(row => String(row["Dog Number"] || "").trim()).filter(Boolean));
+  const dogNumberValue = (row) => Object.values(row)[0] ?? "";
+  const numbers = new Set(parsed.data.map(row => String(dogNumberValue(row) || "").trim()).filter(Boolean));
   const names = parsed.data.map(row => String(row["Registered Name"] || "").trim()).filter(Boolean);
   const dogNumber = [...numbers][0] || "", dog = names[0] || "";
   const ambiguousNames = new Set(names.map(name => name.toLowerCase())).size > 1;
-  if (numbers.size > 1 || (ambiguousNames && parsed.data.some(row => !String(row["Dog Number"] || "").trim()))) {
+  if (numbers.size > 1 || (ambiguousNames && parsed.data.some(row => !String(dogNumberValue(row) || "").trim()))) {
     throw new Error("The Scores file contains more than one dog. Choose one dog's file.");
   }
   if (!dogNumber && !dog) throw new Error("The Scores file has no dog number or registered name.");
   const standard = [], gameRows = [];
-  parsed.data.forEach((row, index) => { const description = String(row.Description || "").trim(), game = gameFrom(description); const common = { sourceRow: index + 2, dogNumber: String(row["Dog Number"] || "").trim(), dog: String(row["Registered Name"] || "").trim(), trial: String(row["Trial Number"] || "").trim(), date: workbookDate(row["Event Date"]), description }; 
+  parsed.data.forEach((row, index) => { const description = String(row.Description || "").trim(), game = gameFrom(description); const common = { sourceRow: index + 2, dogNumber: String(dogNumberValue(row) || "").trim(), dog: String(row["Registered Name"] || "").trim(), trial: String(row["Trial Number"] || "").trim(), date: workbookDate(row["Event Date"]), description };
  if (game) {
     const result = String(row.Result ?? row.Status ?? row.Outcome ?? row.Score ?? "").trim();
     // A row appearing in the Dog Scores table is a Games pass/Q, even when
@@ -2180,7 +2177,7 @@ async function downloadPdfReport() {
   newPage();
   y -= 10;
   text(dogDisplayName(), { size: 24, bold: true, leading: 27, after: 2 });
-  text(`SDDA #${scores[0]?.dogNumber || "not supplied"} | ${scores.length} qualifying component scores | ${reportAchievedTitles().length} titles achieved or score requirements met`, { size: 10, color: rgb(.35, .42, .38), after: 8 });
+  text(`SDDA #${(scores[0] || games[0])?.dogNumber || "not supplied"} | ${scores.length} qualifying component scores | ${reportAchievedTitles().length} titles achieved or score requirements met`, { size: 10, color: rgb(.35, .42, .38), after: 8 });
   text(`Generated ${new Date().toLocaleDateString()} from the member's SDDA account downloads.`, { size: 8, color: rgb(.4, .45, .42), after: 8 });
 
   heading("Titles achieved");
@@ -2246,11 +2243,23 @@ async function downloadPdfReport() {
       const name = card.querySelector("h3")?.textContent || "Title";
       const status = card.querySelector(".status")?.textContent || "";
       text(`${name} - ${status}`, { size: 11, bold: true });
-      // Show completed and outstanding items together for context, but only
-      // cards with at least one outstanding item reach this section.
-      for (const item of card.querySelectorAll("li")) text(`${item.classList.contains("info") ? "[rule]" : item.classList.contains("done") ? "[met]" : item.classList.contains("pending") ? "[pending verification]" : "[needed]"} ${item.textContent}`, { indent: 12, size: 9 });
+      for (const item of card.querySelectorAll("li:not(.done)")) text(`${item.classList.contains("info") ? "[rule]" : item.classList.contains("pending") ? "[pending verification]" : "[needed]"} ${item.textContent}`, { indent: 12, size: 9 });
       const note = card.querySelector("p")?.textContent; if (note) text(note, { indent: 12, size: 8, color: rgb(.38, .43, .4), after: 5 });
     }
+  }
+
+  const pdfGameCounts = gamePassCounts();
+  const activeGameStage = GAME_CHAMPIONSHIP_RULES.map((rule, index) => ({ rule, index, progress: gameChampionshipProgress(pdfGameCounts, rule), recorded: championshipTitle(rule.key) })).find((entry) => !entry.recorded && !entry.progress.met);
+  if (activeGameStage) {
+    const { rule, index, progress } = activeGameStage;
+    text(`${rule.name} - In progress`, { size: 11, bold: true });
+    text(`[needed] ${progress.stageProgress}/${progress.stageTotal} ${index === 0 ? "title" : "additional"} Games passes allocated`, { indent: 12, size: 9 });
+    const priorRequired = Object.fromEntries(GAME_NAMES.map((game) => [game, progress.required[game] - (progress.trio.includes(game) ? rule.passesPerGame : 0)]));
+    for (const game of progress.trio) {
+      const credited = Math.min(rule.passesPerGame, Math.max(0, (pdfGameCounts[game] || 0) - priorRequired[game]));
+      if (credited < rule.passesPerGame) text(`[needed] ${game}: ${credited}/${rule.passesPerGame} ${index === 0 ? "title" : "additional"} passes`, { indent: 12, size: 9 });
+    }
+    text(`[rule] ${rule.text}. Passes used for earlier Games championship stages are not reused.`, { indent: 12, size: 8, color: rgb(.38, .43, .4), after: 5 });
   }
 
   const classification = (total) => total >= 192 ? "Gold" : total >= 172 ? "Silver" : total >= 142 ? "Bronze" : total >= 100 ? "Satisfactory" : "Insufficient";
